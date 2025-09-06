@@ -1,0 +1,275 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Calculadora HTA — Pública</title>
+  <meta name="description" content="Calculadora de reducción de presión arterial por clase y dosis. Uso académico.">
+  <style>
+    :root { --bg:#0b1020; --fg:#eef2ff; --card:#121933; --muted:#a3aed0; --accent:#7c9cff; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Arial, sans-serif; background: var(--bg); color: var(--fg); }
+    header { padding: 24px; border-bottom: 1px solid #1b244a; background: linear-gradient(180deg,#0b1020 0%, #0e1530 100%); position: sticky; top:0; z-index: 10; }
+    h1 { margin: 0; font-size: 22px; letter-spacing: .2px; }
+    .container { max-width: 980px; margin: 0 auto; padding: 24px; }
+    .banner { background: #211931; padding: 12px 16px; border: 1px dashed #5a3d7a; border-radius: 12px; font-size: 14px; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+    @media (min-width: 860px) { .grid-2 { grid-template-columns: 1fr 1fr; } }
+    .card { background: var(--card); border: 1px solid #1b244a; border-radius: 16px; padding: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.25); }
+    label { display:block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+    input, select, button { width:100%; padding:12px; border-radius:12px; border:1px solid #2a3568; background:#0f1733; color:var(--fg); outline:none; }
+    input::placeholder { color:#6f7bb3; }
+    button { background: var(--accent); color: #0b1020; font-weight: 700; border:none; cursor:pointer; transition: transform .03s ease; }
+    button:active { transform: translateY(1px); }
+    .row { display:grid; grid-template-columns: 2fr 1.5fr 1.5fr auto; gap: 10px; margin-bottom: 10px; }
+    .row .remove { width:auto; padding:10px 12px; background: #2b375c; color: #cbd5ff; border: 1px solid #39467a; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .result { font-size: 18px; }
+    .pill { display:inline-block; padding:3px 8px; border-radius:999px; background:#1d2649; border:1px solid #32407a; font-size:12px; margin-right:6px; }
+    table { width:100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #27346b; }
+    .danger { color: #ff9aa2; font-weight: 600; }
+    .ok { color: #b3ffcc; font-weight: 600; }
+    .footer { margin-top: 24px; font-size: 12px; color: var(--muted); }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:#0b1430; border:1px solid #1f2c60; padding:2px 6px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Calculadora de reducción de Presión Arterial — Pública</h1>
+    <div class="muted">Uso académico. Datos cargados automáticamente desde <code>/data/datos.csv</code>.</div>
+  </header>
+  <div class="container">
+    <div class="banner">
+      ⚠️ <strong>AVISO:</strong> esta herramienta es un prototipo educativo. No sustituye el juicio clínico ni las guías.
+    </div>
+
+    <div class="grid grid-2">
+      <div class="card">
+        <h2 style="margin-top:0">Datos del paciente</h2>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px">
+          <div>
+            <label>PA Sistólica (mmHg)</label>
+            <input id="sbp" type="number" placeholder="p.ej., 160"/>
+          </div>
+          <div>
+            <label>PA Diastólica (mmHg)</label>
+            <input id="dbp" type="number" placeholder="p.ej., 95"/>
+          </div>
+        </div>
+        <div class="footer">Para combinaciones, la segunda (y siguientes) clases se calculan sobre la PA ya reducida.</div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">Datos de fármacos</h2>
+        <div class="muted">Se intenta cargar automáticamente <code>data/datos.csv</code>. También puedes subir un CSV propio:</div>
+        <label for="csv">Subir CSV</label>
+        <input id="csv" type="file" accept=".csv" />
+        <div style="height:8px"></div>
+        <button id="reload">Recargar datos del servidor</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2 style="margin-top:0">Tratamiento propuesto</h2>
+      <div id="rows"></div>
+      <button id="add">+ Añadir fármaco</button>
+      <div style="height:12px"></div>
+      <button id="calc">Calcular</button>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Resultado</h2>
+      <div id="out" class="result muted">Introduce PA y añade fármacos para calcular.</div>
+      <div style="height:12px"></div>
+      <div id="breakdown"></div>
+    </div>
+
+    <div class="footer">
+      <strong>Modelo:</strong> suma secuencial de reducciones medias estimadas por fármaco/dosis. 
+      Si la PA resultante <strong>&lt;120/70</strong> se muestra en <span class="danger">alerta</span>. 
+      Este comportamiento puede adaptarse (techo de efecto, curvas dosis-respuesta, sinergias).
+    </div>
+  </div>
+
+<script>
+  // Cargador de CSV (mismo formato que el que te generé)
+  // drug_key,display_name,drug_class,dose,dose_unit,delta_sbp_mmHg,delta_dbp_mmHg,onset_hours,peak_hours,duration_hours,notes,source
+
+  let DRUG_DB = {}; // { key: { display_name, drug_class, dose_unit, doses: [{dose,dSBP,dDBP}] } }
+
+  function parseCSV(text) {
+    const rows = text.split(/\r?\n/);
+    const header = rows.shift().split(',');
+    const idx = (name) => header.indexOf(name);
+    const req = ["drug_key","display_name","drug_class","dose","dose_unit","delta_sbp_mmHg","delta_dbp_mmHg"];
+    for (const r of req) if (idx(r) === -1) throw new Error("CSV sin columna requerida: " + r);
+    const map = {};
+    for (const line of rows) {
+      if (!line.trim()) continue;
+      const cols = line.split(',');
+      if (cols.length < header.length) continue;
+      const key = cols[idx("drug_key")].trim();
+      if (!key) continue;
+      const display = cols[idx("display_name")].trim();
+      const dclass = cols[idx("drug_class")].trim();
+      const dose = parseFloat(cols[idx("dose")]);
+      const unit = cols[idx("dose_unit")].trim();
+      const dSBP = parseFloat(cols[idx("delta_sbp_mmHg")]);
+      const dDBP = parseFloat(cols[idx("delta_dbp_mmHg")]);
+      if (!map[key]) map[key] = { display_name: display, drug_class: dclass, dose_unit: unit, doses: [] };
+      map[key].doses.push({ dose, dSBP, dDBP });
+    }
+    for (const k of Object.keys(map)) {
+      map[k].doses.sort((a,b) => a.dose - b.dose);
+    }
+    return map;
+  }
+
+  async function loadServerCSV() {
+    try {
+      const res = await fetch('data/datos.csv', { cache: 'no-store' });
+      if (!res.ok) throw new Error('No se pudo cargar data/datos.csv');
+      const text = await res.text();
+      DRUG_DB = parseCSV(text);
+      hydrateUI();
+      alert("Datos cargados desde el servidor (" + Object.keys(DRUG_DB).length + " fármacos).");
+    } catch (err) {
+      console.warn(err);
+      alert("No se pudo cargar data/datos.csv. Puedes subir un CSV manualmente.");
+      DRUG_DB = {};
+      hydrateUI();
+    }
+  }
+
+  function hydrateUI() {
+    const $rows = document.getElementById('rows');
+    $rows.innerHTML = '';
+    addRow();
+  }
+
+  const $rows = document.getElementById('rows');
+  const $add = document.getElementById('add');
+  const $calc = document.getElementById('calc');
+  const $out = document.getElementById('out');
+  const $breakdown = document.getElementById('breakdown');
+  const $csv = document.getElementById('csv');
+  const $reload = document.getElementById('reload');
+
+  function createRow() {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const drugSel = document.createElement('select');
+    const doseSel = document.createElement('select');
+    const info = document.createElement('div'); info.className = 'muted';
+    const removeBtn = document.createElement('button'); removeBtn.className = 'remove'; removeBtn.textContent = 'Quitar';
+
+    drugSel.innerHTML = '<option value="">— Selecciona fármaco —</option>' + Object.keys(DRUG_DB).map(key => {
+      const d = DRUG_DB[key];
+      return `<option value="${key}">${d.display_name}</option>`;
+    }).join('');
+
+    drugSel.addEventListener('change', () => {
+      const key = drugSel.value;
+      doseSel.innerHTML = '<option value="">— Dosis —</option>';
+      info.textContent = '';
+      if (!key) return;
+      const d = DRUG_DB[key];
+      d.doses.forEach(entry => {
+        const opt = document.createElement('option');
+        opt.value = String(entry.dose);
+        opt.textContent = `${entry.dose} ${d.dose_unit}`;
+        doseSel.appendChild(opt);
+      });
+      info.textContent = `${d.drug_class}`;
+    });
+
+    removeBtn.addEventListener('click', () => row.remove());
+
+    row.appendChild(drugSel);
+    row.appendChild(doseSel);
+    row.appendChild(info);
+    row.appendChild(removeBtn);
+    $rows.appendChild(row);
+  }
+
+  function addRow(){ createRow(); }
+
+  function getInputBP() {
+    const sbp = parseFloat(document.getElementById('sbp').value);
+    const dbp = parseFloat(document.getElementById('dbp').value);
+    return { sbp, dbp };
+  }
+
+  function calculate() {
+    const { sbp, dbp } = getInputBP();
+    if (isNaN(sbp) || isNaN(dbp)) {
+      $out.className = 'result danger';
+      $out.textContent = 'Introduce PA sistólica y diastólica válidas.';
+      $breakdown.innerHTML = '';
+      return;
+    }
+    let total_dSBP = 0, total_dDBP = 0;
+    const rows = Array.from($rows.children);
+    const details = [];
+    rows.forEach(row => {
+      const [drugSel, doseSel] = row.children;
+      const key = drugSel.value;
+      const dose = parseFloat(doseSel.value);
+      if (!key || isNaN(dose)) return;
+      const drug = DRUG_DB[key];
+      const match = drug.doses.find(d => Number(d.dose) === dose);
+      if (!match) return;
+      total_dSBP += Number(match.dSBP || 0);
+      total_dDBP += Number(match.dDBP || 0);
+      details.push({ name: drug.display_name, dose: dose + ' ' + drug.dose_unit, dSBP: match.dSBP, dDBP: match.dDBP });
+    });
+
+    const newSBP = Math.max(0, sbp - total_dSBP);
+    const newDBP = Math.max(0, dbp - total_dDBP);
+    const riskClass = (newSBP < 120 || newDBP < 70) ? 'danger' : 'ok';
+
+    $out.className = 'result ' + riskClass;
+    $out.innerHTML = `PA estimada: <strong>${Math.round(newSBP)}/${Math.round(newDBP)} mmHg</strong> 
+      <span class="muted">(descenso: ${Math.round(total_dSBP)}/${Math.round(total_dDBP)} mmHg)</span>`;
+
+    if (details.length) {
+      let html = '<table><thead><tr><th>Fármaco</th><th>Dosis</th><th>Δ PAS</th><th>Δ PAD</th></tr></thead><tbody>';
+      for (const d of details) {
+        html += `<tr><td>${d.name}</td><td>${d.dose}</td><td>${d.dSBP}</td><td>${d.dDBP}</td></tr>`;
+      }
+      html += '</tbody></table>';
+      $breakdown.innerHTML = html;
+    } else {
+      $breakdown.innerHTML = '<div class="muted">Añade al menos un fármaco con dosis para ver el desglose.</div>';
+    }
+  }
+
+  // Eventos
+  $add.addEventListener('click', addRow);
+  $calc.addEventListener('click', calculate);
+  $reload.addEventListener('click', loadServerCSV);
+
+  // Carga de CSV local
+  $csv.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        DRUG_DB = parseCSV(ev.target.result);
+        hydrateUI();
+        alert("Datos cargados desde CSV local (" + Object.keys(DRUG_DB).length + " fármacos).");
+      } catch(err) {
+        alert("Error CSV: " + err.message);
+      }
+    };
+    reader.readAsText(file);
+  });
+
+  // Bootstrap: intentar cargar datos del servidor
+  loadServerCSV();
+</script>
+</body>
+</html>
